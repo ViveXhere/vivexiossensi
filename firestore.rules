@@ -1,0 +1,379 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Global safety net: default deny
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // --- Global Helpers ---
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerified() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isAdmin() {
+      return isVerified() && (
+        request.auth.token.email == 'vivexhere@gmail.com' ||
+        request.auth.token.email == 'vivexlabs@gmail.com' ||
+        exists(/databases/$(database)/documents/admins/$(request.auth.uid))
+      );
+    }
+
+    function isOwner(userId) {
+      return isVerified() && request.auth.uid == userId;
+    }
+
+    function isUserPro(userId) {
+      return exists(/databases/$(database)/documents/users/$(userId)) &&
+        get(/databases/$(database)/documents/users/$(userId)).data.isPro == true;
+    }
+
+    // --- Validation Blueprints ---
+
+    function isValidUserProfile(data, userId) {
+      return data.keys().hasAll(['uid', 'email', 'displayName', 'isPro', 'proSource', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['uid', 'email', 'displayName', 'photoURL', 'isPro', 'proSource', 'proCode', 'createdAt', 'updatedAt']) &&
+        isValidId(data.uid) &&
+        data.uid == userId &&
+        data.email is string && data.email.size() >= 3 && data.email.size() <= 200 &&
+        data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 120 &&
+        (!('photoURL' in data) || (data.photoURL is string && data.photoURL.size() <= 500)) &&
+        data.isPro is bool &&
+        data.proSource in ['none', 'upi_approved', 'redeem_code', 'admin_grant'] &&
+        (!('proCode' in data) || (data.proCode is string && data.proCode.size() <= 64)) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidVaultSetup(data, userId, setupId) {
+      return data.keys().hasAll([
+          'id', 'ownerId', 'label', 'deviceId', 'deviceName', 'refreshRate',
+          'playstyle', 'clawStyle', 'general', 'redDot', 'scope2x', 'scope4x',
+          'sniperScope', 'freeLook', 'fireButtonPct', 'glidingCursor',
+          'glidingCursorSpeed', 'trackingSensitivity', 'assistiveTouch',
+          'hapticTouch', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'id', 'ownerId', 'label', 'deviceId', 'deviceName', 'refreshRate',
+          'playstyle', 'clawStyle', 'general', 'redDot', 'scope2x', 'scope4x',
+          'sniperScope', 'freeLook', 'fireButtonPct', 'glidingCursor',
+          'glidingCursorSpeed', 'trackingSensitivity', 'assistiveTouch',
+          'hapticTouch', 'createdAt', 'updatedAt'
+        ]) &&
+        isValidId(data.id) && data.id == setupId &&
+        isValidId(data.ownerId) && data.ownerId == userId &&
+        data.label is string && data.label.size() >= 1 && data.label.size() <= 80 &&
+        data.deviceId is string && data.deviceId.size() >= 1 && data.deviceId.size() <= 40 &&
+        data.deviceName is string && data.deviceName.size() >= 1 && data.deviceName.size() <= 60 &&
+        data.refreshRate is int && (data.refreshRate == 60 || data.refreshRate == 120) &&
+        data.playstyle in ['one_tap', 'aggressive_rush', 'mid_range', 'sniper_support', 'all_rounder'] &&
+        data.clawStyle in ['2_finger', '3_finger', '4_finger'] &&
+        data.general is int && data.general >= 0 && data.general <= 200 &&
+        data.redDot is int && data.redDot >= 0 && data.redDot <= 200 &&
+        data.scope2x is int && data.scope2x >= 0 && data.scope2x <= 200 &&
+        data.scope4x is int && data.scope4x >= 0 && data.scope4x <= 200 &&
+        data.sniperScope is int && data.sniperScope >= 0 && data.sniperScope <= 200 &&
+        data.freeLook is int && data.freeLook >= 0 && data.freeLook <= 200 &&
+        data.fireButtonPct is int && data.fireButtonPct >= 20 && data.fireButtonPct <= 100 &&
+        data.glidingCursor is string && data.glidingCursor.size() >= 1 && data.glidingCursor.size() <= 40 &&
+        data.glidingCursorSpeed is int && data.glidingCursorSpeed >= 1 && data.glidingCursorSpeed <= 120 &&
+        data.trackingSensitivity is int && data.trackingSensitivity >= 1 && data.trackingSensitivity <= 100 &&
+        data.assistiveTouch is string && data.assistiveTouch.size() >= 1 && data.assistiveTouch.size() <= 80 &&
+        data.hapticTouch is string && data.hapticTouch.size() >= 1 && data.hapticTouch.size() <= 40 &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidPaymentRequest(data, requestId) {
+      return data.keys().hasAll([
+          'id', 'uid', 'userEmail', 'userName', 'senderName', 'utrId',
+          'paymentApp', 'amountInr', 'upiIdUsed', 'status', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'id', 'uid', 'userEmail', 'userName', 'senderName', 'utrId',
+          'paymentApp', 'amountInr', 'upiIdUsed', 'status', 'adminNote', 'createdAt', 'updatedAt'
+        ]) &&
+        isValidId(data.id) && data.id == requestId &&
+        isValidId(data.uid) &&
+        data.userEmail is string && data.userEmail.size() >= 3 && data.userEmail.size() <= 200 &&
+        data.userName is string && data.userName.size() >= 1 && data.userName.size() <= 120 &&
+        data.senderName is string && data.senderName.size() >= 2 && data.senderName.size() <= 100 &&
+        data.utrId is string && data.utrId.size() >= 6 && data.utrId.size() <= 40 && data.utrId.matches('^[a-zA-Z0-9_\\-]+$') &&
+        data.paymentApp in ['gpay', 'phonepe', 'paytm', 'bhim', 'fampay', 'qr'] &&
+        data.amountInr is int && data.amountInr >= 1 && data.amountInr <= 100000 &&
+        data.upiIdUsed is string && data.upiIdUsed.size() >= 3 && data.upiIdUsed.size() <= 100 &&
+        data.status in ['pending', 'approved', 'rejected'] &&
+        (!('adminNote' in data) || (data.adminNote is string && data.adminNote.size() <= 200)) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidRedeemCode(data, codeId) {
+      return data.keys().hasAll(['code', 'active', 'maxUses', 'usedCount', 'createdBy', 'createdAt']) &&
+        data.keys().hasOnly(['code', 'active', 'maxUses', 'usedCount', 'note', 'createdBy', 'createdAt']) &&
+        data.code is string && data.code.size() >= 4 && data.code.size() <= 32 &&
+        data.code.matches('^[A-Z0-9_\\-]+$') &&
+        data.code == codeId &&
+        data.active is bool &&
+        data.maxUses is int && data.maxUses >= 1 && data.maxUses <= 10000 &&
+        data.usedCount is int && data.usedCount >= 0 && data.usedCount <= data.maxUses &&
+        (!('note' in data) || (data.note is string && data.note.size() <= 100)) &&
+        isValidId(data.createdBy) &&
+        data.createdAt is timestamp;
+    }
+
+    function isValidCodeRedemption(data) {
+      return data.keys().hasAll(['uid', 'code', 'redeemedAt']) &&
+        data.keys().hasOnly(['uid', 'code', 'redeemedAt']) &&
+        isValidId(data.uid) &&
+        data.code is string && data.code.size() >= 4 && data.code.size() <= 32 &&
+        data.code.matches('^[A-Z0-9_\\-]+$') &&
+        data.redeemedAt is timestamp;
+    }
+
+    function isValidPublicAppConfig(data) {
+      return data.keys().hasAll(['upiId', 'payeeName', 'proPriceInr', 'originalPriceInr', 'apkDownloadUrl', 'updatedAt', 'updatedBy']) &&
+        data.keys().hasOnly(['upiId', 'payeeName', 'proPriceInr', 'originalPriceInr', 'apkDownloadUrl', 'updatedAt', 'updatedBy']) &&
+        data.upiId is string && data.upiId.size() >= 3 && data.upiId.size() <= 100 &&
+        data.payeeName is string && data.payeeName.size() >= 1 && data.payeeName.size() <= 80 &&
+        data.proPriceInr is int && data.proPriceInr >= 1 && data.proPriceInr <= 50000 &&
+        data.originalPriceInr is int && data.originalPriceInr >= 1 && data.originalPriceInr <= 50000 &&
+        data.apkDownloadUrl is string && data.apkDownloadUrl.size() <= 500 &&
+        data.updatedAt is timestamp &&
+        isValidId(data.updatedBy);
+    }
+
+    function isValidPresetItem(item) {
+      return item is map &&
+        item.keys().hasAll([
+          'title', 'subtitle', 'hudCode', 'general', 'redDot', 'scope2x',
+          'scope4x', 'sniperScope', 'freeLook', 'fireButtonPct',
+          'glidingCursor', 'trackingSensitivity', 'notes'
+        ]) &&
+        item.keys().hasOnly([
+          'title', 'subtitle', 'hudCode', 'general', 'redDot', 'scope2x',
+          'scope4x', 'sniperScope', 'freeLook', 'fireButtonPct',
+          'glidingCursor', 'trackingSensitivity', 'notes'
+        ]) &&
+        item.title is string && item.title.size() >= 1 && item.title.size() <= 60 &&
+        item.subtitle is string && item.subtitle.size() >= 1 && item.subtitle.size() <= 120 &&
+        item.hudCode is string && item.hudCode.size() >= 1 && item.hudCode.size() <= 120 &&
+        item.general is int && item.general >= 0 && item.general <= 200 &&
+        item.redDot is int && item.redDot >= 0 && item.redDot <= 200 &&
+        item.scope2x is int && item.scope2x >= 0 && item.scope2x <= 200 &&
+        item.scope4x is int && item.scope4x >= 0 && item.scope4x <= 200 &&
+        item.sniperScope is int && item.sniperScope >= 0 && item.sniperScope <= 200 &&
+        item.freeLook is int && item.freeLook >= 0 && item.freeLook <= 200 &&
+        item.fireButtonPct is int && item.fireButtonPct >= 20 && item.fireButtonPct <= 100 &&
+        item.glidingCursor is string && item.glidingCursor.size() >= 1 && item.glidingCursor.size() <= 40 &&
+        item.trackingSensitivity is int && item.trackingSensitivity >= 1 && item.trackingSensitivity <= 100 &&
+        item.notes is string && item.notes.size() <= 300;
+    }
+
+    function isValidPresetConfig(data) {
+      return data.keys().hasAll(['freestyle', 'defaultPreset', 'updatedAt', 'updatedBy']) &&
+        data.keys().hasOnly(['freestyle', 'defaultPreset', 'updatedAt', 'updatedBy']) &&
+        isValidPresetItem(data.freestyle) &&
+        isValidPresetItem(data.defaultPreset) &&
+        data.updatedAt is timestamp &&
+        isValidId(data.updatedBy);
+    }
+
+    // --- Collection Rules ---
+
+    // Startup connection check document
+    match /test/{docId} {
+      allow get: if docId == 'connection';
+    }
+
+    // Admin registry
+    match /admins/{userId} {
+      allow get: if isValidId(userId) && (isOwner(userId) || isAdmin());
+      allow list, create, update, delete: if false;
+    }
+
+    // Users & Private Profiles
+    match /users/{userId} {
+      allow get: if isValidId(userId) && (isOwner(userId) || isAdmin());
+      allow list: if isAdmin();
+
+      allow create: if isValidId(userId) &&
+        isOwner(userId) &&
+        isValidUserProfile(incoming(), userId) &&
+        incoming().isPro == false &&
+        incoming().proSource == 'none' &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+
+      allow update: if isValidId(userId) &&
+        isValidUserProfile(incoming(), userId) &&
+        incoming().uid == existing().uid &&
+        incoming().email == existing().email &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        (
+          (
+            isAdmin() &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['isPro', 'proSource', 'proCode', 'updatedAt'])
+          ) ||
+          (
+            isOwner(userId) &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'photoURL', 'updatedAt'])
+          ) ||
+          (
+            isOwner(userId) &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['isPro', 'proSource', 'proCode', 'updatedAt']) &&
+            incoming().isPro == true &&
+            incoming().proSource == 'redeem_code' &&
+            'proCode' in incoming() &&
+            isValidId(incoming().proCode) &&
+            !exists(/databases/$(database)/documents/codeRedemptions/$(incoming().proCode + '_' + userId)) &&
+            existsAfter(/databases/$(database)/documents/codeRedemptions/$(incoming().proCode + '_' + userId))
+          )
+        );
+
+      allow delete: if false;
+
+      // Cloud Vault Subcollection (Pro Master Gate)
+      match /vault/{setupId} {
+        allow get: if isValidId(userId) && isValidId(setupId) && isOwner(userId) && (isUserPro(userId) || isAdmin());
+        allow list: if isValidId(userId) && isOwner(userId) && (isUserPro(userId) || isAdmin());
+
+        allow create: if isValidId(userId) && isValidId(setupId) &&
+          isOwner(userId) &&
+          isValidVaultSetup(incoming(), userId, setupId) &&
+          incoming().createdAt == request.time &&
+          incoming().updatedAt == request.time &&
+          (isUserPro(userId) || isAdmin());
+
+        allow update: if isValidId(userId) && isValidId(setupId) &&
+          isOwner(userId) &&
+          isValidVaultSetup(incoming(), userId, setupId) &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().updatedAt == request.time &&
+          incoming().diff(existing()).affectedKeys().hasOnly([
+            'label', 'deviceId', 'deviceName', 'refreshRate', 'playstyle', 'clawStyle',
+            'general', 'redDot', 'scope2x', 'scope4x', 'sniperScope', 'freeLook',
+            'fireButtonPct', 'glidingCursor', 'glidingCursorSpeed', 'trackingSensitivity',
+            'assistiveTouch', 'hapticTouch', 'updatedAt'
+          ]) &&
+          (isUserPro(userId) || isAdmin());
+
+        allow delete: if isValidId(userId) && isValidId(setupId) && isOwner(userId) && (isUserPro(userId) || isAdmin());
+      }
+    }
+
+    // 2-Step UPI Payment Verification Requests
+    match /paymentRequests/{requestId} {
+      allow get: if isValidId(requestId) && isVerified() && (existing().uid == request.auth.uid || isAdmin());
+      allow list: if isVerified() && (existing().uid == request.auth.uid || isAdmin());
+
+      allow create: if isValidId(requestId) &&
+        isVerified() &&
+        isValidPaymentRequest(incoming(), requestId) &&
+        incoming().uid == request.auth.uid &&
+        incoming().status == 'pending' &&
+        !('adminNote' in incoming()) &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+
+      allow update: if isValidId(requestId) &&
+        isAdmin() &&
+        isValidPaymentRequest(incoming(), requestId) &&
+        incoming().id == existing().id &&
+        incoming().uid == existing().uid &&
+        incoming().userEmail == existing().userEmail &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['status', 'adminNote', 'updatedAt']);
+
+      allow delete: if isValidId(requestId) && isAdmin();
+    }
+
+    // Pro Redeem Codes
+    match /redeemCodes/{codeId} {
+      allow get: if isValidId(codeId) && isVerified();
+      allow list: if isAdmin();
+
+      allow create: if isValidId(codeId) &&
+        isAdmin() &&
+        isValidRedeemCode(incoming(), codeId) &&
+        incoming().usedCount == 0 &&
+        incoming().createdBy == request.auth.uid &&
+        incoming().createdAt == request.time;
+
+      allow update: if isValidId(codeId) &&
+        isValidRedeemCode(incoming(), codeId) &&
+        incoming().code == existing().code &&
+        incoming().createdBy == existing().createdBy &&
+        incoming().createdAt == existing().createdAt &&
+        (
+          (
+            isAdmin() &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['active', 'maxUses', 'note'])
+          ) ||
+          (
+            isVerified() &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['usedCount']) &&
+            existing().active == true &&
+            existing().usedCount < existing().maxUses &&
+            incoming().usedCount == existing().usedCount + 1 &&
+            existsAfter(/databases/$(database)/documents/codeRedemptions/$(codeId + '_' + request.auth.uid)) &&
+            getAfter(/databases/$(database)/documents/users/$(request.auth.uid)).data.isPro == true
+          )
+        );
+
+      allow delete: if isValidId(codeId) && isAdmin();
+    }
+
+    // Atomic Code Redemptions
+    match /codeRedemptions/{redemptionId} {
+      allow get: if isValidId(redemptionId) && isVerified() && (existing().uid == request.auth.uid || isAdmin());
+      allow list: if isAdmin();
+
+      allow create: if isValidId(redemptionId) &&
+        isVerified() &&
+        isValidCodeRedemption(incoming()) &&
+        incoming().uid == request.auth.uid &&
+        redemptionId == incoming().code + '_' + request.auth.uid &&
+        incoming().redeemedAt == request.time &&
+        exists(/databases/$(database)/documents/redeemCodes/$(incoming().code)) &&
+        get(/databases/$(database)/documents/redeemCodes/$(incoming().code)).data.active == true &&
+        get(/databases/$(database)/documents/redeemCodes/$(incoming().code)).data.usedCount < get(/databases/$(database)/documents/redeemCodes/$(incoming().code)).data.maxUses &&
+        getAfter(/databases/$(database)/documents/redeemCodes/$(incoming().code)).data.usedCount == get(/databases/$(database)/documents/redeemCodes/$(incoming().code)).data.usedCount + 1;
+
+      allow update, delete: if false;
+    }
+
+    // App Configuration (public UPI/pricing/APK + ViveX Presets)
+    match /appConfig/{docId} {
+      allow get: if docId == 'public' || (docId == 'presets' && isVerified());
+      allow list: if false;
+
+      allow create, update: if isAdmin() && (
+        (docId == 'public' && isValidPublicAppConfig(incoming()) && incoming().updatedBy == request.auth.uid && incoming().updatedAt == request.time) ||
+        (docId == 'presets' && isValidPresetConfig(incoming()) && incoming().updatedBy == request.auth.uid && incoming().updatedAt == request.time)
+      );
+
+      allow delete: if false;
+    }
+  }
+}

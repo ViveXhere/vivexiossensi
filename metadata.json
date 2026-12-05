@@ -1,0 +1,6 @@
+{
+  "name": "ViveX SENSI iOS",
+  "description": "Precision Free Fire iPhone sensitivity generator, iOS cursor calibration, HUD presets, and Cloud Vault.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
